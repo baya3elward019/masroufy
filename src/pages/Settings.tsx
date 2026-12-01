@@ -1,9 +1,10 @@
 import { useState } from "react";
-import { Sun, Moon, Monitor, Download, RotateCcw, TrendingUp, Tag, ChevronLeft, FileSpreadsheet, FileDown } from "lucide-react";
+import { Save, Sun, Moon, Monitor, Download, RotateCcw, TrendingUp, Tag, ChevronLeft, FileSpreadsheet, FileDown, RefreshCw, Cloud } from "lucide-react";
 import { Expense, View } from "../types";
 import { exportToCSV, exportToExcel } from "../utils";
 import { Category, PaymentMethod } from "../types";
 import { PdfExportModal } from "../components/PdfExport";
+import { loadSyncSettings, saveSyncSettings } from "../sync";
 
 export function SettingsPage({
   budget,
@@ -14,6 +15,11 @@ export function SettingsPage({
   paymentMethods,
   onReset,
   setView,
+  syncEnabled,
+  syncBusy,
+  syncLast,
+  onSyncNow,
+  onSyncConfigSaved,
 }: {
   budget: number;
   theme: "light" | "dark" | "system";
@@ -23,9 +29,15 @@ export function SettingsPage({
   paymentMethods: PaymentMethod[];
   onReset: () => void;
   setView: (v: View) => void;
+  syncEnabled: boolean;
+  syncBusy: boolean;
+  syncLast: number | null;
+  onSyncNow: () => void;
+  onSyncConfigSaved: (enabled: boolean) => void;
 }) {
   const [confirmReset, setConfirmReset] = useState(false);
   const [pdfOpen, setPdfOpen] = useState(false);
+  const [syncCfg, setSyncCfg] = useState(() => loadSyncSettings());
   const catMap = Object.fromEntries(categories.map((c) => [c.id, c]));
   const pmMap = Object.fromEntries(paymentMethods.map((p) => [p.id, p]));
 
@@ -67,6 +79,60 @@ export function SettingsPage({
               <span className="text-sm font-medium">{label}</span>
             </button>
           ))}
+        </div>
+      </div>
+
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6">
+        <h3 className="font-semibold text-slate-800 dark:text-slate-100 mb-1">المزامنة السحابية</h3>
+        <p className="text-sm text-slate-500 dark:text-slate-400 mb-4">
+          شارك سجلاتك مع بوت التلغرام: سجّل مصروفك صوتيًا أو نصًا من جوالك، وتظهر هنا تلقائيًا.
+        </p>
+        <div className="flex flex-col gap-3">
+          <div>
+            <label className="text-xs font-medium text-slate-600 dark:text-slate-300 mb-1 block">عنوان خادم المزامنة</label>
+            <input
+              type="url"
+              dir="ltr"
+              value={syncCfg.endpoint}
+              onChange={(e) => setSyncCfg((s) => ({ ...s, endpoint: e.target.value }))}
+              placeholder="https://masrofy-sync.example.workers.dev"
+              className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2.5 text-sm text-slate-700 dark:text-slate-200 outline-none focus:border-emerald-500 text-left"
+            />
+          </div>
+          <div>
+            <label className="text-xs font-medium text-slate-600 dark:text-slate-300 mb-1 block">مفتاح المزامنة السري</label>
+            <input
+              type="password"
+              dir="ltr"
+              value={syncCfg.secret}
+              onChange={(e) => setSyncCfg((s) => ({ ...s, secret: e.target.value }))}
+              placeholder="••••••••"
+              className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2.5 text-sm text-slate-700 dark:text-slate-200 outline-none focus:border-emerald-500 text-left"
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-2 mt-1">
+            <button
+              onClick={() => {
+                saveSyncSettings(syncCfg);
+                onSyncConfigSaved(syncCfg.endpoint.length > 0);
+              }}
+              className="inline-flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-sm font-semibold px-4 py-2.5 rounded-xl"
+            >
+              <Save size={16} /> حفظ الإعدادات
+            </button>
+            <button
+              onClick={onSyncNow}
+              disabled={syncBusy || !syncEnabled}
+              className="inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-semibold px-4 py-2.5 rounded-xl"
+            >
+              <RefreshCw size={16} className={syncBusy ? "animate-spin" : ""} /> {syncBusy ? "جارٍ المزامنة…" : "مزامنة الآن"}
+            </button>
+            {syncLast && (
+              <span className="inline-flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+                <Cloud size={14} /> آخر مزامنة: {new Date(syncLast).toLocaleString("ar-LY")}
+              </span>
+            )}
+          </div>
         </div>
       </div>
 

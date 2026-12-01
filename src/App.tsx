@@ -1,8 +1,17 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppData, BudgetExtra, Category, CategoryBudget, Expense, View } from "./types";
 import { DEFAULT_CATEGORIES, DEFAULT_MONTHLY_BUDGET, DEFAULT_PAYMENT_METHODS, TODAY, seedExpenses } from "./data";
 import { iso } from "./utils";
 import { loadData, saveData } from "./storage";
+import {
+  emptyStatus,
+  knownExpenseIds,
+  loadLastStatus,
+  loadSyncSettings,
+  pullFromWorker,
+  pushToWorker,
+  SyncStatus,
+} from "./sync";
 import { Sidebar, BottomNav } from "./components/Shell";
 import { Toast, ToastState, SkeletonCard } from "./components/Basics";
 import { ExpenseFormModal, ConfirmDeleteModal } from "./components/ExpenseModals";
@@ -28,6 +37,9 @@ export default function App() {
   const [modalMode, setModalMode] = useState<null | "add" | Expense>(null);
   const [deleteTarget, setDeleteTarget] = useState<Expense | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
+  const [syncBusy, setSyncBusy] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>(() => loadLastStatus());
+  const [syncEnabled, setSyncEnabled] = useState(() => !!loadSyncSettings().endpoint);
 
   const paymentMethods = DEFAULT_PAYMENT_METHODS;
 
@@ -46,11 +58,69 @@ export default function App() {
     setLoading(false);
   }, []);
 
+  const dataRef = useRef<AppData | null>(null);
+
   useEffect(() => {
     if (loading) return;
     const data: AppData = { expenses, categories, monthlyBudget, categoryBudgets, budgetExtras, theme };
+    dataRef.current = data;
     saveData(data);
   }, [expenses, categories, monthlyBudget, categoryBudgets, budgetExtras, theme, loading]);
+
+  const pulledRef = useRef(false);
+
+  // On first load: if sync is configured, pull bot-recorded items we don't have yet.
+  useEffect(() => {
+    if (loading || pulledRef.current) return;
+    const d = dataRef.current;
+    if (!d) return;
+    pulledRef.current = true;
+    (async () => {
+      const s = loadSyncSettings();
+      if (!s.endpoint || !s.secret) return;
+      try {
+        const res = await pullFromWorker(s, knownExpenseIds(d));
+        if (!res.fresh) return;
+        const seen = knownExpenseIds(d);
+        setExpenses((prev) => [...(res.data.expenses || []).filter((e) => e.id && !seen.has(e.id)), ...prev]);
+        setBudgetExtras((prev) => [...(res.data.budgetExtras || []).filter((x) => x.id && !seen.has(x.id)), ...prev]);
+        setToast({ type: "success", message: "تم جلب سجلات جديدة" });
+      } catch {
+        /* silent — the manual sync button shows errors */
+      }
+    })();
+  }, [loading]);
+
+  const handleSyncNow = useCallback(async () => {
+    const d = dataRef.current;
+    if (!d || syncBusy) return;
+    setSyncBusy(true);
+    try {
+      const s = loadSyncSettings();
+      if (!s.endpoint || !s.secret) {
+        setToast({ type: "error", message: "أضف رابط الخادم والمفتاح أولًا" });
+        return;
+      }
+      const pushed = await pushToWorker(s, d);
+      if (pushed.state !== "ok") {
+        setSyncStatus(pushed);
+        setToast({ type: "error", message: pushed.message });
+        return;
+      }
+      const res = await pullFromWorker(s, knownExpenseIds(d));
+      if (res.fresh) {
+        const seen = knownExpenseIds(d);
+        setExpenses((prev) => [...(res.data.expenses || []).filter((e) => e.id && !seen.has(e.id)), ...prev]);
+        setBudgetExtras((prev) => [...(res.data.budgetExtras || []).filter((x) => x.id && !seen.has(x.id)), ...prev]);
+      }
+      setSyncStatus(pushed);
+      setToast({ type: "success", message: "تمت المزامنة بنجاح" });
+    } catch {
+      setToast({ type: "error", message: "فشل الاتصال بالخادم" });
+    } finally {
+      setSyncBusy(false);
+    }
+  }, [syncBusy]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -192,7 +262,23 @@ export default function App() {
         ) : view === "categories" ? (
           <CategoriesPage categories={categories} onAdd={handleAddCategory} onUpdate={handleUpdateCategory} onDelete={handleDeleteCategory} />
         ) : (
-          <SettingsPage budget={effectiveBudget} theme={theme} setTheme={setTheme} expenses={expenses} categories={categories} paymentMethods={paymentMethods} onReset={handleReset} setView={setView} />
+          <SettingsPage
+            budget={effectiveBudget}
+            theme={theme}
+            setTheme={setTheme}
+            expenses={expenses}
+            categories={categories}
+            paymentMethods={paymentMethods}
+            onReset={handleReset}
+            setView={setView}
+            syncEnabled={syncEnabled}
+            syncBusy={syncBusy}
+            syncLast={syncStatus.lastSyncAt}
+            onSyncConfigSaved={(enabled) => setSyncEnabled(enabled)}
+            onSyncNow={() => {
+              void handleSyncNow();
+            }}
+          />
         )}
       </main>
 
